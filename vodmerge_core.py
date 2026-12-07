@@ -296,6 +296,9 @@ class Job(threading.Thread):
                         self.emit("progress", min(100.0, float(m.group(1))))
                     except ValueError:
                         pass
+                    det = self.describe(line)
+                    if det:
+                        self.emit("stats", det)
                     if time.time() - last_log > 5:   # don't flood the log with progress lines
                         self.log(line)
                         last_log = time.time()
@@ -305,6 +308,36 @@ class Job(threading.Thread):
         self.proc = None
         self.check()
         return p.returncode
+
+    _ytdlp_rx = re.compile(r"([\d.]+)%\s+of\s+~?\s*([\d.]+)\s*([KMGT]?i?B)(?:\s+at\s+(\S+))?(?:\s+ETA\s+(\S+))?")
+
+    def describe(self, line):
+        """Turn a tool's progress line into stats for the window (like a game launcher)."""
+        m = self._ytdlp_rx.search(line)
+        if m:
+            pct, size, unit, speed, eta = m.groups()
+            pct, size = float(pct), float(size)
+            st = {"progress": f"{pct:.1f}%",
+                  "done": f"{size * pct / 100:.2f} / {size:.2f} {unit.replace('iB', 'B')}"}
+            if speed and "Unknown" not in speed:
+                st["speed"] = speed.replace("iB/s", "B/s")
+            if eta and "Unknown" not in eta:
+                st["eta"] = eta
+            return st
+        if line.startswith("[STATUS]"):
+            text = line.split("-", 1)[-1].strip()
+            st = {"text": text}
+            p = re.search(r"(\d+(?:\.\d+)?)%", text)
+            if p:
+                st["progress"] = f"{float(p.group(1)):.0f}%"
+            e = re.search(r"ETA[:\s]+([\dhms:]+)", text)
+            if e:
+                st["eta"] = e.group(1)
+            s = re.search(r"\[?([\d.]+x)\]?", text)
+            if s:
+                st["speed"] = s.group(1) + " realtime"
+            return st
+        return {}
 
     def capture(self, cmd):
         r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
@@ -464,12 +497,15 @@ class Job(threading.Thread):
                     if m:
                         stage = int(m.group(1))
                         self.emit("progress", (stage - 1) * 20.0)
+                        self.emit("stats", {"progress": f"{(stage - 1) * 20}%",
+                                            "text": msg.split("]", 1)[-1].strip(" .")})
                     m = pos_rx.search(msg)
                     if m and stage == 2:
                         g = list(map(int, m.groups()))
                         a, b = g[0] * 3600 + g[1] * 60 + g[2], g[3] * 3600 + g[4] * 60 + g[5]
                         if b:
                             self.emit("progress", 20.0 + 20.0 * a / b)
+                            self.emit("stats", {"progress": f"{20 + 20 * a / b:.0f}%"})
                 else:
                     result = (kind, msg)
             pr.join(5)

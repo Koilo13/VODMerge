@@ -36,11 +36,19 @@ class App:
         self.busy_tools = False
 
         root.title(f"{core.APP} {core.VERSION}")
-        root.minsize(720, 560)
+        self._icons = []
         try:
-            root.iconbitmap(resource("icon.ico"))
+            root.iconbitmap(default=resource("icon.ico"))
         except Exception:
             pass
+        try:
+            for size in (256, 128, 64, 48, 40, 32, 24, 20, 16):
+                self._icons.append(tk.PhotoImage(file=resource(f"icons/icon{size}.png")))
+            root.iconphoto(True, *self._icons)
+        except Exception:
+            pass
+        self.k = max(1.0, root.winfo_fpixels("1i") / 96.0)   # display scaling factor
+        root.minsize(int(720 * self.k), int(560 * self.k))
         style = ttk.Style()
         try:
             style.theme_use("vista" if core.IS_WIN else "clam")
@@ -81,6 +89,22 @@ class App:
         self.status.grid(row=3, column=0, columnspan=2, sticky="w", pady=(10, 2))
         self.bar = ttk.Progressbar(box, mode="determinate", maximum=100)
         self.bar.grid(row=4, column=0, columnspan=2, sticky="ew")
+        style.configure("StatCap.TLabel", font=("Segoe UI", 8), foreground="gray")
+        style.configure("StatVal.TLabel", font=("Segoe UI", 13, "bold"))
+        stats = ttk.Frame(box)
+        stats.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.stat = {}
+        for i, (key, cap) in enumerate((("progress", "PROGRESS"), ("done", "DOWNLOADED"),
+                                        ("speed", "SPEED"), ("eta", "TIME LEFT"))):
+            stats.columnconfigure(i, weight=1, uniform="stat")
+            cell = ttk.Frame(stats)
+            cell.grid(row=0, column=i, sticky="w")
+            ttk.Label(cell, text=cap, style="StatCap.TLabel").pack(anchor="w")
+            v = ttk.Label(cell, text="\u2013", style="StatVal.TLabel")
+            v.pack(anchor="w")
+            self.stat[key] = v
+        self.detail = ttk.Label(box, text="", foreground="gray")
+        self.detail.grid(row=6, column=0, columnspan=2, sticky="w", pady=(4, 0))
 
         # --- library
         lib = ttk.LabelFrame(main, text=" Your streams ", padding=10)
@@ -90,9 +114,9 @@ class App:
         self.tree.heading("#0", text="Stream")
         self.tree.heading("size", text="Size on disk")
         self.tree.heading("note", text="")
-        self.tree.column("#0", width=220)
-        self.tree.column("size", width=110, anchor="e")
-        self.tree.column("note", width=260)
+        self.tree.column("#0", width=int(220 * self.k))
+        self.tree.column("size", width=int(110 * self.k), anchor="e")
+        self.tree.column("note", width=int(260 * self.k))
         self.tree.pack(side="left", fill="both", expand=True)
         sb = ttk.Scrollbar(lib, orient="vertical", command=self.tree.yview)
         sb.pack(side="left", fill="y")
@@ -261,6 +285,13 @@ class App:
                         self.bar.configure(value=msg[1])
                 elif kind == "step":
                     self.status.configure(text=f"Step {msg[1] + 1} of 5: {msg[2]} ...")
+                    self.clear_stats()
+                elif kind == "stats":
+                    st = msg[1]
+                    for key, lbl in self.stat.items():
+                        if key in st:
+                            lbl.configure(text=st[key])
+                    self.detail.configure(text=st.get("text", ""))
                 elif kind == "folder":
                     self.log(f"Saving to folder: {msg[1]}")
                 elif kind == "done":
@@ -295,7 +326,13 @@ class App:
             pass
         self.root.after(100, self.poll)
 
+    def clear_stats(self):
+        for lbl in self.stat.values():
+            lbl.configure(text="\u2013")
+        self.detail.configure(text="")
+
     def finish(self):
+        self.clear_stats()
         self.bar.stop()
         self.bar.configure(mode="determinate")
         self.job = None
@@ -358,6 +395,16 @@ class App:
 def main():
     multiprocessing.freeze_support()
     core.setup_env()
+    if core.IS_WIN:
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("VODMerge.App")
+            try:
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)   # sharp text and icons on scaled displays
+            except Exception:
+                ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
     root = tk.Tk()
     App(root)
     root.mainloop()
